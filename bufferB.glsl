@@ -1,0 +1,250 @@
+// ============================================================================
+// Four-Season Procedural Mountain — Buffer B
+// Milestone 4: Full Render + TAA (temporal anti-aliasing)
+//
+// iChannel0 = Buffer B (self-feedback for TAA)
+// iChannel1 = Buffer A (GI data)
+// ============================================================================
+
+void mainImage( out vec4 fragColor, in vec2 fragCoord )
+{
+    // pixel jitter for TAA (from iq's Rainforest)
+    vec2 o = hash2( vec2(iFrame,1) ) - 0.5;
+
+    vec2 p = (2.0*(fragCoord+o)-iResolution.xy)/ iResolution.y;
+
+    // camera
+    float time = iTime;
+    vec3 ro, rd;
+    mat3 ca;
+    getCamera( time, ro, rd, ca, p );
+
+    float resT = 2000.0;
+
+    //----------------------------------
+    // sky
+    //----------------------------------
+    vec3 col = renderSky( ro, rd, time );
+
+    //----------------------------------
+    // read GI from Buffer A
+    //----------------------------------
+    #if GI_ENABLED
+    vec3 gi = texelFetch( iChannel1, ivec2(fragCoord), 0 ).rgb;
+    #else
+    vec3 gi = vec3(0.0);
+    #endif
+
+    //----------------------------------
+    // raymarch terrain and tree envelope
+    //----------------------------------
+    {
+    const float tmax = 2000.0;
+    int   obj = 0;
+    vec2 t = raymarchTerrain( ro, rd, 15.0, tmax );
+    if( t.x>0.0 )
+    {
+        resT = t.x;
+        obj = 1;
+    }
+
+    // season
+    SeasonParams sp = getSeasonParams( getSeasonPhase(iTime) );
+
+    //----------------------------------
+    // raymarch trees
+    //----------------------------------
+    float hei, mid, displa;
+
+    if( t.y>0.0 )
+    {
+        float tf = t.y;
+        float tfMax = (t.x>0.0)?t.x:tmax;
+        for(int i=0; i<64; i++)
+        {
+            vec3  pos = ro + tf*rd;
+            float dis = treesMap( pos, tf, sp.treeHeightScale, hei, mid, displa);
+            if( dis<(0.000125*tf) ) break;
+            tf += dis;
+            if( tf>tfMax ) break;
+        }
+        if( tf<tfMax )
+        {
+            resT = tf;
+            obj = 2;
+        }
+    }
+
+    //----------------------------------
+    // shade
+    //----------------------------------
+
+    if( obj>0 )
+    {
+        vec3 pos  = ro + resT*rd;
+
+        float sha1  = terrainShadow( pos+vec3(0,0.02,0), kSunDir, 0.02 );
+
+        vec3 tnor = terrainNormal( pos.xz );
+        vec3 nor;
+
+        vec3 speC = vec3(1.0);
+        //----------------------------------
+        // terrain with biome masks + season
+        //----------------------------------
+        if( obj==1 )
+        {
+            // bump map
+            nor = normalize( tnor + 0.8*(1.0-abs(tnor.y))*0.8*fbmd_7( (pos-vec3(0,600,0))*0.15*vec3(1.0,0.2,1.0) ).yzw );
+
+            // seasonal biome masks
+            float terrH = terrainMap(pos.xz).x;
+            BiomeMasks bm = computeBiomeMasks( pos.xz, terrH, nor, sp );
+
+            // seasonal material
+            float texR = 0.5 + 0.5*fbm_4(pos.xz*0.1);
+            col = terrainMaterial( pos.xz, terrH, nor, bm, sp, texR );
+
+            // texture variation
+            col *= 0.5+1.5*sqrt(clamp(fbm_4(pos.xz*0.04),0.0,1.0)*clamp(fbm_4(pos.xz*0.005),0.0,1.0));
+
+            // lighting (iq 3-light outdoor + GI, seasonal sun color)
+            float dif = clamp( dot( nor, kSunDir), 0.0, 1.0 );
+            dif *= sha1;
+
+            float bac = clamp( dot(normalize(vec3(-kSunDir.x,0.0,-kSunDir.z)),nor), 0.0, 1.0 );
+            float foc = clamp( (pos.y/2.0-180.0)/130.0, 0.0,1.0);
+            float dom = clamp( 0.5 + 0.5*nor.y, 0.0, 1.0 );
+            vec3  lin  = 1.0*0.2*mix(0.1*vec3(0.1,0.2,0.1),vec3(0.7,0.9,1.5)*3.0,dom)*foc;
+                  lin += 1.0*8.5*sp.sunColor*dif;
+                  lin += 1.0*0.27*vec3(1.1,1.0,0.9)*bac*foc;
+
+            #if GI_ENABLED
+            lin += gi * GI_STRENGTH;
+            #endif
+
+            speC = vec3(4.0)*dif*smoothstep(20.0,0.0,abs(pos.y/2.0-310.0)-20.0);
+            speC += vec3(2.0)*dif*bm.snow;
+
+            col *= lin;
+        }
+        //----------------------------------
+        // trees (seasonal foliage color)
+        //----------------------------------
+        else
+        {
+            vec3 gnor = treesNormal( pos, resT, sp.treeHeightScale );
+
+            nor = normalize( gnor + 2.0*tnor );
+
+            float occ = clamp(hei,0.0,1.0) * pow(1.0-2.0*displa,3.0);
+            float dif = clamp( 0.1 + 0.9*dot( nor, kSunDir), 0.0, 1.0 );
+            dif *= sha1;
+            if( dif>0.0001 )
+            {
+                float a = clamp( 0.5+0.5*dot(tnor,kSunDir), 0.0, 1.0);
+                a = a*a;
+                a *= occ;
+                a *= 0.6;
+                a *= smoothstep(60.0,200.0,resT);
+                float sha2  = treesShadow( pos+kSunDir*0.1, kSunDir, sp.treeHeightScale );
+                dif *= a+(1.0-a)*sha2;
+            }
+            float dom = clamp( 0.5 + 0.5*nor.y, 0.0, 1.0 );
+            float bac = clamp( 0.5+0.5*dot(normalize(vec3(-kSunDir.x,0.0,-kSunDir.z)),nor), 0.0, 1.0 );
+            float fre = clamp(1.0+dot(nor,rd),0.0,1.0);
+
+            vec3 lin  = 12.0*sp.sunColor*dif*occ*(2.5-1.5*smoothstep(0.0,120.0,resT));
+                 lin += 0.55*mix(0.1*vec3(0.1,0.2,0.0),vec3(0.6,1.0,1.0),dom*occ);
+                 lin += 0.07*vec3(1.0,1.0,0.9)*bac*occ;
+                 lin += 1.10*vec3(0.9,1.0,0.8)*pow(fre,5.0)*occ*(1.0-smoothstep(100.0,200.0,resT));
+
+            #if GI_ENABLED
+            lin += gi * GI_STRENGTH * 0.8 * occ;
+            #endif
+
+            speC = dif*vec3(1.0,1.1,1.5)*1.2;
+
+            // seasonal foliage material
+            float brownAreas = fbm_4( pos.zx*0.015 );
+            col = sp.foliageColor;
+            col = mix( col, sp.foliageColor*1.3, smoothstep(0.2,0.9,fract(2.0*mid)) );
+            col *= (mid<0.5)?0.65+0.35*smoothstep(300.0,600.0,resT)*smoothstep(700.0,500.0,pos.y):1.0;
+            col = mix( col, sp.foliageColor*0.5, 0.7*smoothstep(0.1,0.3,brownAreas)*smoothstep(0.5,0.8,tnor.y) );
+            col *= 1.0-0.5*smoothstep(400.0,700.0,pos.y);
+            col *= lin;
+        }
+
+        // specular (fade with distance)
+        float specFade = 1.0 - smoothstep(200.0, 600.0, resT);
+        vec3  ref = reflect(rd,nor);
+        float fre = clamp(1.0+dot(nor,rd),0.0,1.0);
+        float spe = 3.0*pow( clamp(dot(ref,kSunDir),0.0, 1.0), 9.0 )*(0.05+0.95*pow(fre,5.0));
+        col += spe*speC*specFade;
+
+        // seasonal atmosphere
+        float sundot = clamp( dot(rd,kSunDir), 0.0, 1.0 );
+        col = applyAtmosphere(col, ro, rd, resT, sundot, sp);
+    }
+    }
+
+    // sun scatter
+    float sundot2 = clamp( dot(kSunDir,rd), 0.0, 1.0 );
+    col += 0.3*vec3(1.0,0.7,0.3)*pow( sundot2, 8.0 );
+
+    // gamma
+    col = pow( clamp(col*1.1-0.02,0.0,1.0), vec3(0.4545) );
+
+    // contrast
+    col = col*col*(3.0-2.0*col);
+
+    // color grade
+    col = pow( col, vec3(1.0,0.92,1.0) );
+    col *= vec3(1.02,0.99,0.9);
+    col.z = col.z+0.1;
+
+    //------------------------------------------
+    // TAA: reproject from previous frame and blend
+    // (from iq's Rainforest)
+    //------------------------------------------
+
+    mat3x4 oldCam = mat3x4( texelFetch(iChannel0,ivec2(0,0), 0),
+                            texelFetch(iChannel0,ivec2(1,0), 0),
+                            texelFetch(iChannel0,ivec2(2,0), 0) );
+
+    // world space
+    vec4 wpos = vec4(ro + rd*resT, 1.0);
+    // camera space
+    vec3 cpos = (wpos*oldCam); // note inverse multiply
+    // ndc space
+    vec2 npos = 1.5 * cpos.xy / cpos.z;
+    // screen space
+    vec2 spos = 0.5 + 0.5*npos*vec2(iResolution.y/iResolution.x,1.0);
+    // undo dither
+    spos -= o/iResolution.xy;
+    // raster space
+    vec2 rpos = spos * iResolution.xy;
+
+    if( rpos.y<1.0 && rpos.x<3.0 )
+    {
+    }
+    else
+    {
+        vec3 ocol = textureLod( iChannel0, spos, 0.0 ).xyz;
+        if( iFrame==0 ) ocol = col;
+        col = mix( ocol, col, 0.1 );
+    }
+
+    //----------------------------------
+    // store camera matrix for next frame reprojection
+    //----------------------------------
+    ivec2 ip = ivec2(fragCoord);
+    if( ip.y==0 && ip.x<=2 )
+    {
+        fragColor = vec4( ca[ip.x], -dot(ca[ip.x],ro) );
+    }
+    else
+    {
+        fragColor = vec4( col, 1.0 );
+    }
+}
