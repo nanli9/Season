@@ -111,10 +111,10 @@ vec4 renderClouds( in vec3 ro, in vec3 rd, float tmin, float tmax, inout float r
 #endif
 
 //==========================================================================================
-// falling snow particles (adapted from reference/3, screen-space overlay)
+// precipitation: snow + rain (adapted from reference/3, screen-space overlay)
 //==========================================================================================
 
-#if SNOW_ENABLED
+#if PRECIP_ENABLED
 
 float snowParticles( in vec2 fragCoord, float time )
 {
@@ -148,6 +148,46 @@ float snowParticles( in vec2 fragCoord, float time )
         }
     }
     return snow;
+}
+
+float rainParticles( in vec2 fragCoord, float time )
+{
+    float rain = 0.0;
+    for( int k=0; k<RAIN_LAYERS; k++ )
+    {
+        for( int i=0; i<RAIN_DETAIL; i++ )
+        {
+            float cellSize = 4.0 + float(i)*4.0;
+            // rain falls ~5x faster than snow, less horizontal sway
+            float downSpeed = 1.5 + (sin(time*0.8 + float(k + i*20)) + 1.0)*0.0002;
+
+            vec2 uv = (fragCoord / iResolution.x)
+                     + vec2( 0.002*sin((time + float(k*6185))*0.3 + float(i))*(2.0/float(i)),
+                             downSpeed*(time + float(k*1352))*(1.0/float(i)) );
+
+            // stretch cells vertically to make elongated streaks
+            vec2 cellUV = uv * vec2(cellSize, cellSize*0.25);
+            vec2 uvStep = ceil(cellUV - vec2(0.5)) / vec2(cellSize, cellSize*0.25);
+
+            float x = fract(sin(dot(uvStep, vec2(12.9898 + float(k)*12.0, 78.233 + float(k)*315.156)))*43758.5453 + float(k)*12.0) - 0.5;
+            float y = fract(sin(dot(uvStep, vec2(62.2364 + float(k)*23.0, 94.674 + float(k)*95.0)))*62159.8432 + float(k)*12.0) - 0.5;
+
+            // minimal sway for rain (mostly vertical)
+            float rm1 = sin(time*1.5)*0.15/cellSize;
+
+            // distance with vertical stretch for streak shape
+            vec2 diff = uvStep + vec2(x, y)*rm1 - uv;
+            diff.y *= 0.2; // compress vertical distance → elongated streaks
+            float d = 5.0*length(diff);
+
+            float omiVal = fract(sin(dot(uvStep, vec2(32.4691, 94.615)))*31572.1684);
+            if( omiVal < 0.12 )
+            {
+                rain += (x + 1.0)*0.3*clamp(1.5 - d*(18.0 + x*5.0)*(cellSize/2.0), 0.0, 1.0);
+            }
+        }
+    }
+    return rain;
 }
 
 #endif
@@ -351,16 +391,28 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
     #endif
 
     //----------------------------------
-    // falling snow particles (winter only)
+    // precipitation: snow in winter, rain during spring↔winter transition
     //----------------------------------
-    #if SNOW_ENABLED
+    #if PRECIP_ENABLED
     {
-        SeasonParams spSnow = getSeasonParams( getSeasonPhase(iTime) );
-        float winterMix = smoothstep(0.0, 0.3, spSnow.wWinter);
-        if( winterMix > 0.001 )
+        SeasonParams spP = getSeasonParams( getSeasonPhase(iTime) );
+        // snow: peak in deep winter
+        float snowMix = smoothstep(0.0, 0.3, spP.wWinter);
+        // rain: appears during spring-winter overlap (transition zone)
+        float rainMix = min(spP.wSpring, spP.wWinter) * 4.0; // peaks when both ~0.25
+        rainMix = clamp(rainMix, 0.0, 1.0);
+        // when rain is active, reduce snow (transition from snow → rain)
+        snowMix *= 1.0 - rainMix;
+
+        if( snowMix > 0.001 )
         {
-            float snow = snowParticles( fragCoord, iTime ) * SNOW_INTENSITY * winterMix;
-            col += snow * vec3(0.9, 0.92, 1.0);
+            float s = snowParticles( fragCoord, iTime ) * SNOW_INTENSITY * snowMix;
+            col += s * vec3(0.9, 0.92, 1.0);
+        }
+        if( rainMix > 0.001 )
+        {
+            float r = rainParticles( fragCoord, iTime ) * RAIN_INTENSITY * rainMix;
+            col += r * vec3(0.6, 0.65, 0.8);
         }
     }
     #endif

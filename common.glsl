@@ -22,11 +22,14 @@
 #define CLOUD_HEIGHT  900.0 // center height of cloud layer
 #define CLOUD_STEPS   128   // raymarch steps (lower = faster)
 
-// Snow particles
-#define SNOW_ENABLED  1     // 0 = no falling snow, 1 = enabled (winter only)
-#define SNOW_LAYERS   6     // depth layers (more = denser, 1-8)
-#define SNOW_DETAIL   12    // cell sizes per layer (more = finer, 4-16)
-#define SNOW_INTENSITY 0.7  // overall brightness of snow particles
+// Precipitation (snow + rain)
+#define PRECIP_ENABLED 1    // 0 = no precipitation, 1 = enabled
+#define SNOW_LAYERS   6     // snow depth layers (1-8)
+#define SNOW_DETAIL   12    // snow cell sizes per layer (4-16)
+#define SNOW_INTENSITY 0.7  // snow brightness
+#define RAIN_LAYERS   4     // rain depth layers (1-6)
+#define RAIN_DETAIL   10    // rain cell sizes per layer (4-14)
+#define RAIN_INTENSITY 0.35 // rain streak brightness
 
 // Season
 #define SEASON_CYCLE  60.0  // seconds for full spring→summer→autumn→winter cycle
