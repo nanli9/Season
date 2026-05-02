@@ -6,6 +6,110 @@
 // iChannel1 = Buffer A (GI data)
 // ============================================================================
 
+//==========================================================================================
+// clouds (from iq's Rainforest — needs iTime, so lives in buffer pass)
+//==========================================================================================
+
+#if CLOUDS_ENABLED
+
+vec4 cloudsFbm( in vec3 pos )
+{
+    return fbmd_8( pos*0.0015 + vec3(2.0,1.1,1.0) + 0.07*vec3(iTime, 0.5*iTime, -0.15*iTime) );
+}
+
+vec4 cloudsMap( in vec3 pos, out float nnd )
+{
+    float d = abs(pos.y - CLOUD_HEIGHT) - 40.0;
+    vec3 gra = vec3(0.0, sign(pos.y - CLOUD_HEIGHT), 0.0);
+
+    vec4 n = cloudsFbm(pos);
+    d += 400.0*n.x * (0.7 + 0.3*gra.y);
+
+    if( d>0.0 ) return vec4(-d, 0.0, 0.0, 0.0);
+
+    nnd = -d;
+    d = min(-d/100.0, 0.25);
+
+    return vec4( d, gra );
+}
+
+float cloudsShadowFlat( in vec3 ro, in vec3 rd )
+{
+    float t = (CLOUD_HEIGHT - ro.y)/rd.y;
+    if( t<0.0 ) return 1.0;
+    vec3 pos = ro + rd*t;
+    return cloudsFbm(pos).x;
+}
+
+vec4 renderClouds( in vec3 ro, in vec3 rd, float tmin, float tmax, inout float resT, SeasonParams sp )
+{
+    vec4 sum = vec4(0.0);
+
+    // bounding volume
+    float tl = ( (CLOUD_HEIGHT-300.0) - ro.y)/rd.y;
+    float th = ( (CLOUD_HEIGHT+300.0) - ro.y)/rd.y;
+    if( tl>0.0 ) tmin = max( tmin, tl ); else return sum;
+    if( th>0.0 ) tmax = min( tmax, th );
+
+    float t = tmin;
+    float lastT = -1.0;
+    float thickness = 0.0;
+    for( int i=ZERO; i<CLOUD_STEPS; i++ )
+    {
+        vec3  pos = ro + t*rd;
+        float nnd;
+        vec4  denGra = cloudsMap( pos, nnd );
+        float den = denGra.x;
+        float dt = max(0.2, 0.011*t);
+        if( den>0.001 )
+        {
+            float kk;
+            cloudsMap( pos + kSunDir*70.0, kk );
+            float sha = 1.0 - smoothstep(-200.0, 200.0, kk); sha *= 1.5;
+
+            vec3 nor = normalize(denGra.yzw);
+            float dif = clamp( 0.4 + 0.6*dot(nor, kSunDir), 0.0, 1.0 )*sha;
+            float fre = clamp( 1.0 + dot(nor, rd), 0.0, 1.0 )*sha;
+            float occ = 0.2 + 0.7*max(1.0 - kk/200.0, 0.0) + 0.1*(1.0 - den);
+
+            vec3 lin  = vec3(0.0);
+                 lin += vec3(0.70,0.80,1.00)*1.0*(0.5+0.5*nor.y)*occ;
+                 lin += vec3(0.10,0.40,0.20)*1.0*(0.5-0.5*nor.y)*occ;
+                 lin += sp.sunColor*3.0*dif*occ + 0.1;
+
+            vec3 col = vec3(0.8,0.8,0.8)*0.45;
+            col *= lin;
+
+            // aerial perspective on cloud
+            vec3 ext = exp2(-t*0.00025*vec3(1.0,1.5,4.0));
+            col = col*ext + (1.0-ext)*sp.fogColor;
+
+            // front to back blending
+            float alp = clamp(den*0.5*0.125*dt, 0.0, 1.0);
+            col.rgb *= alp;
+            sum = sum + vec4(col, alp)*(1.0 - sum.a);
+
+            thickness += dt*den;
+            if( lastT<0.0 ) lastT = t;
+        }
+        else
+        {
+            dt = abs(den) + 0.2;
+        }
+        t += dt;
+        if( sum.a>0.995 || t>tmax ) break;
+    }
+
+    if( lastT>0.0 ) resT = min(resT, lastT);
+
+    // sun glare through thin clouds
+    sum.xyz += max(0.0, 1.0 - 0.0125*thickness)*vec3(1.00,0.60,0.40)*0.3*pow(clamp(dot(kSunDir,rd),0.0,1.0), 32.0);
+
+    return clamp( sum, 0.0, 1.0 );
+}
+
+#endif
+
 void mainImage( out vec4 fragColor, in vec2 fragCoord )
 {
     // pixel jitter for TAA (from iq's Rainforest)
@@ -84,6 +188,9 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
         vec3 pos  = ro + resT*rd;
 
         float sha1  = terrainShadow( pos+vec3(0,0.02,0), kSunDir, 0.02 );
+        #if CLOUDS_ENABLED
+        sha1 *= smoothstep(-0.325, -0.075, cloudsShadowFlat(pos, kSunDir));
+        #endif
 
         vec3 tnor = terrainNormal( pos.xz );
         vec3 nor;
@@ -188,6 +295,19 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
     }
     }
 
+    //----------------------------------
+    // volumetric clouds (from iq's Rainforest)
+    //----------------------------------
+    float isCloud = 0.0;
+    #if CLOUDS_ENABLED
+    {
+        SeasonParams spCloud = getSeasonParams( getSeasonPhase(iTime) );
+        vec4 res = renderClouds( ro, rd, 0.0, resT, resT, spCloud );
+        col = col*(1.0 - res.w) + res.xyz;
+        isCloud = res.w;
+    }
+    #endif
+
     // sun scatter
     float sundot2 = clamp( dot(kSunDir,rd), 0.0, 1.0 );
     col += 0.3*vec3(1.0,0.7,0.3)*pow( sundot2, 8.0 );
@@ -232,7 +352,7 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
     {
         vec3 ocol = textureLod( iChannel0, spos, 0.0 ).xyz;
         if( iFrame==0 ) ocol = col;
-        col = mix( ocol, col, 0.1 );
+        col = mix( ocol, col, 0.1 + 0.8*isCloud );
     }
 
     //----------------------------------

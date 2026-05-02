@@ -17,6 +17,11 @@
 #define GI_STRENGTH   1.5   // multiplier on GI contribution in final lighting
 #define GI_BLEND      0.08  // temporal blend factor (lower = smoother but slower to converge)
 
+// Clouds
+#define CLOUDS_ENABLED 1    // 0 = no volumetric clouds, 1 = enabled
+#define CLOUD_HEIGHT  900.0 // center height of cloud layer
+#define CLOUD_STEPS   128   // raymarch steps (lower = faster)
+
 // Season
 #define SEASON_CYCLE  60.0  // seconds for full spring→summer→autumn→winter cycle
 #define SEASON_AUTO   1     // 1 = auto cycle, 0 = use SEASON_LOCK value
@@ -243,6 +248,29 @@ vec4 fbmd_7( in vec3 x )
     {
         vec4 n = noised(x);
         a += b*n.x;
+        d += b*m*n.yzw;
+        b *= s;
+        x = f*m3*x;
+        m = f*m3i*m;
+    }
+    return vec4( a, d );
+}
+
+vec4 fbmd_8( in vec3 x )
+{
+    float f = 2.0;
+    float s = 0.65;
+    float a = 0.0;
+    float b = 0.5;
+    vec3  d = vec3(0.0);
+    mat3  m = mat3(1.0,0.0,0.0,
+                   0.0,1.0,0.0,
+                   0.0,0.0,1.0);
+    for( int i=ZERO; i<8; i++ )
+    {
+        vec4 n = noised(x);
+        a += b*n.x;
+        if( i<4 )
         d += b*m*n.yzw;
         b *= s;
         x = f*m3*x;
@@ -647,7 +675,7 @@ vec3 renderSky( in vec3 ro, in vec3 rd, float time )
         uv += vec2(0.5, 0.3) * time * 8.0; // cloud drift
         float cl = fbm_9( uv*0.00104 );
         float dl = smoothstep(-0.2,0.6,cl);
-        col = mix( col, vec3(1.0,0.95,1.0), 0.4*dl );
+        col = mix( col, vec3(1.0,0.95,1.0), 0.12*dl );
     }
 
     // horizon haze (from ref 2)
