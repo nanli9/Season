@@ -32,7 +32,7 @@
 #define RAIN_INTENSITY 0.35 // rain streak brightness
 
 // Season
-#define SEASON_CYCLE  60.0  // seconds for full spring→summer→autumn→winter cycle
+#define SEASON_CYCLE  30.0  // seconds for full spring→summer→autumn→winter cycle
 #define SEASON_AUTO   1     // 1 = auto cycle, 0 = use SEASON_LOCK value
 #define SEASON_LOCK   0.5   // fixed season when SEASON_AUTO=0 (0=spring, .25=summer, .5=autumn, .75=winter)
 
@@ -311,12 +311,12 @@ const float kSnowLine    = 700.0;
 
 vec2 terrainMap( in vec2 p )
 {
-    float e = fbm_9( p/2000.0 + vec2(1.0,-2.0) );
+    float e = fbm_9( p/2000.0 + vec2(0.9,-2.0) );
     float a = 1.0-smoothstep( 0.12, 0.13, abs(e+0.12) );
     e = 600.0*e + 600.0;
 
     // cliff
-    e += 90.0*smoothstep( 552.0, 594.0, e );
+    e += 60.0*smoothstep( 552.0, 594.0, e );
 
     return vec2(e,a);
 }
@@ -576,9 +576,11 @@ float treesMap( in vec3 p, in float rt, float treeScale, out float oHei, out flo
 
     float base = terrainMap(p.xz).x;
 
-    // biome: no trees above tree line
+    // biome: no trees above tree line or on steep cliffs
     float hNorm = clamp( (base - kValleyFloor) / (kMaxHeight - kValleyFloor), 0.0, 1.0 );
     if( hNorm > 0.75 ) return 20.0;
+    float slope = 1.0 - terrainNormal(p.xz).y;
+    if( slope > 0.55 ) return 20.0;
 
     float bb = fbm_4(p.xz*0.075);
 
@@ -593,9 +595,9 @@ float treesMap( in vec3 p, in float rt, float treeScale, out float oHei, out flo
         vec2  v = hash2( n + g + vec2(13.1,71.7) );
         vec2  r = g - f + o;
 
-        // per-cell kill: skip tree if above tree line transition
+        // per-cell kill: skip tree if above tree line or on slopes
         float cellRand = hash1(n + g + 37.0);
-        float treeCutoff = smoothstep(0.6, 0.75, hNorm);
+        float treeCutoff = smoothstep(0.6, 0.75, hNorm) + smoothstep(0.35, 0.55, slope);
         if( cellRand < treeCutoff ) continue;
 
         float height = kMaxTreeHeight * (0.4+0.8*v.x) * treeScale;
@@ -775,3 +777,4 @@ vec3 getAlbedoFast( in vec2 xz, SeasonParams sp )
 
     return col;
 }
+
