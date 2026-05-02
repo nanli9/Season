@@ -110,6 +110,48 @@ vec4 renderClouds( in vec3 ro, in vec3 rd, float tmin, float tmax, inout float r
 
 #endif
 
+//==========================================================================================
+// falling snow particles (adapted from reference/3, screen-space overlay)
+//==========================================================================================
+
+#if SNOW_ENABLED
+
+float snowParticles( in vec2 fragCoord, float time )
+{
+    float snow = 0.0;
+    for( int k=0; k<SNOW_LAYERS; k++ )
+    {
+        for( int i=0; i<SNOW_DETAIL; i++ )
+        {
+            float cellSize = 2.0 + float(i)*3.0;
+            float downSpeed = 0.3 + (sin(time*0.4 + float(k + i*20)) + 1.0)*0.00008;
+
+            vec2 uv = (fragCoord / iResolution.x)
+                     + vec2( 0.01*sin((time + float(k*6185))*0.6 + float(i))*(5.0/float(i)),
+                             downSpeed*(time + float(k*1352))*(1.0/float(i)) );
+
+            vec2 uvStep = ceil(uv*cellSize - vec2(0.5)) / cellSize;
+
+            float x = fract(sin(dot(uvStep, vec2(12.9898 + float(k)*12.0, 78.233 + float(k)*315.156)))*43758.5453 + float(k)*12.0) - 0.5;
+            float y = fract(sin(dot(uvStep, vec2(62.2364 + float(k)*23.0, 94.674 + float(k)*95.0)))*62159.8432 + float(k)*12.0) - 0.5;
+
+            float rm1 = sin(time*2.5)*0.7/cellSize;
+            float rm2 = cos(time*2.5)*0.7/cellSize;
+
+            float d = 5.0*distance(uvStep + vec2(x*sin(y), y)*rm1 + vec2(y, x)*rm2, uv);
+
+            float omiVal = fract(sin(dot(uvStep, vec2(32.4691, 94.615)))*31572.1684);
+            if( omiVal < 0.08 )
+            {
+                snow += (x + 1.0)*0.4*clamp(1.9 - d*(15.0 + x*6.3)*(cellSize/1.4), 0.0, 1.0);
+            }
+        }
+    }
+    return snow;
+}
+
+#endif
+
 void mainImage( out vec4 fragColor, in vec2 fragCoord )
 {
     // pixel jitter for TAA (from iq's Rainforest)
@@ -305,6 +347,21 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
         vec4 res = renderClouds( ro, rd, 0.0, resT, resT, spCloud );
         col = col*(1.0 - res.w) + res.xyz;
         isCloud = res.w;
+    }
+    #endif
+
+    //----------------------------------
+    // falling snow particles (winter only)
+    //----------------------------------
+    #if SNOW_ENABLED
+    {
+        SeasonParams spSnow = getSeasonParams( getSeasonPhase(iTime) );
+        float winterMix = smoothstep(0.0, 0.3, spSnow.wWinter);
+        if( winterMix > 0.001 )
+        {
+            float snow = snowParticles( fragCoord, iTime ) * SNOW_INTENSITY * winterMix;
+            col += snow * vec3(0.9, 0.92, 1.0);
+        }
     }
     #endif
 
